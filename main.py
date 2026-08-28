@@ -2,6 +2,8 @@ import sys
 import os
 import time
 import cv2
+import math
+import random
 import numpy as np
 import mediapipe as mp
 from mediapipe.tasks import python
@@ -35,20 +37,25 @@ HANDS_CONNECTIONS = [
     (13, 17), (17, 18), (18, 19), (19, 20), (0, 17)
 ]
 
-def place_image_direct(backround, overlay, x, y, size=(150, 150)):
+def place_image_direct(backround, overlay, x, y, size=(100, 100)):
     if overlay is None:
         return backround
 
     overlay_resized = cv2.resize(overlay, size)
-    h, w, _ = overlay_resized.shape
+    h_bg, w_bg, _ = backround.shape
+    h_ol, w_ol, _ = overlay_resized.shape
 
-    y1, y2 = y, y + h
-    x1, x2 = x, x + w
+    x1, x2 = max(0, x), min(w_bg, x + w_ol)
+    y1, y2 = max(0, y), min(h_bg, y + h_ol)
 
-    if y2 > backround.shape[0] or x2 > backround.shape[1] or x1 < 0 or y1 < 0:
-        return backround
+    ol_x1 = max(0, -x)
+    ol_x2 = ol_x1 + (x2 - x1)
+    ol_y1 = max(0, -y)
+    ol_y2 = ol_y1 + (y2 - y1)
 
-    backround[y1:y2, x1:x2] = overlay_resized
+    if x1 < x2 and y1 < y2:
+        backround[y1:y2, x1:x2] = overlay_resized[ol_y1:ol_y2, ol_x1:ol_x2]
+
     return backround
 
 def check_open_finger(landmarks, hand_label = None):
@@ -184,6 +191,126 @@ def mode_air_canvas(frame, detection_result):
 
     return frame
 
+puzzle_piece = []
+puzzle_initialized = False
+selected_piece = None
+
+def init_puzzle(image_path, frame_w, frame_h):
+    global puzzle_piece, puzzle_initialized
+
+    img = cv2.imread(image_path)
+    if img is None:
+        img = np.zeros((300, 300), dtype=np.uint8)
+        cv2.putText(img, "PUZZLE", (50, 160), cv2.FONT_HERSHEY_COMPLEX, 1, (255, 255, 255), 2)
+    else:
+        img = cv2.resize(img, (300, 300))
+
+    puzzle_piece = []
+    piece_h, piece_w = 100, 100
+
+    start_target_x = (frame_w // 2) - 150
+    start_target_y = (frame_h // 2) - 150
+
+    positions = [
+        (15, 40),   (15, 180),  (15, 320),   # 3 Keping di Sisi Kiri
+        (525, 40),  (525, 180), (525, 320),  # 3 Keping di Sisi Kanan
+        (130, 370), (270, 370), (410, 370)   # 3 Keping di Bawah Bingkai (Y=370, Aman < 480)
+    ]
+
+    random.shuffle(positions)
+
+    idx = 0
+    for r in range(3):
+        for c in range(3):
+            crop = img[r*piece_h:(r+1)*piece_h, c*piece_w:(c+1)*piece_w]
+
+            target_x = start_target_x + (c * piece_w)
+            target_y = start_target_y + (r * piece_h)
+
+            puzzle_piece.append({
+                'img': crop,
+                'x': positions[idx][0],
+                'y': positions[idx][1],
+                'target_x': target_x,
+                'target_y': target_y,
+                'w': piece_w,
+                'h': piece_h,
+                'locked': False,
+            })
+            idx += 1
+
+    puzzle_initialized = True
+
+def mode_puzzle(frame, detection_result):
+    global puzzle_piece, puzzle_initialized, selected_piece
+
+    h, w, _ = frame.shape
+
+    if not puzzle_initialized:
+        init_puzzle('img/puzzle.png', w, h)
+
+    frame = mode_besic_image(frame, detection_result)
+
+    start_target_x = (w // 2) - 150
+    start_target_y = (h // 2) - 150
+    cv2.rectangle(frame, (start_target_x, start_target_y), (start_target_x + 300, start_target_y + 300), (255, 255, 255), 2)
+
+    cursor_x, cursor_y = 0, 0
+    is_pinching = False
+
+    if detection_result.hand_landmarks:
+        for hand_landmarks in detection_result.hand_landmarks:
+            thumb_x, thumb_y = int(hand_landmarks[4].x * w), int(hand_landmarks[4].y * h)
+            index_x, index_y = int(hand_landmarks[8].x * w), int(hand_landmarks[8].y * h)
+
+            cursor_x, cursor_y = (thumb_x + index_x) // 2, (thumb_y + index_y) // 2
+
+            distance = math.hypot(index_x - thumb_x, index_y - thumb_y)
+
+            if distance < 35:
+                is_pinching = True
+                cv2.circle(frame, (cursor_x, cursor_y), 10, (0, 255, 0), cv2.FILLED)
+            else:
+                cv2.circle(frame, (cursor_x, cursor_y), 10, (0, 255, 0), cv2.FILLED)
+
+    if is_pinching:
+        if selected_piece is None:
+            for piece in puzzle_piece:
+                if not piece['locked']:
+                    if (piece['x'] < cursor_x < piece['x'] + piece['w']) and (piece['y'] < cursor_y < piece['y'] + piece['h']):
+                        selected_piece = piece
+                        break
+        else:
+            selected_piece['x'] = cursor_x - (selected_piece['w'] // 2)
+            selected_piece['y'] = cursor_y - (selected_piece['h'] // 2)
+    else:
+        if selected_piece is not None:
+            dist_to_target = math.hypot(selected_piece['x'] - selected_piece['target_x'], selected_piece['y'] - selected_piece['target_y'])
+
+            if dist_to_target < 40:
+                selected_piece['x'] = selected_piece['target_x']
+                selected_piece['y'] = selected_piece['target_y']
+                selected_piece['locked'] = True
+
+            selected_piece = None
+
+    all_locked = True
+    for piece in puzzle_piece:
+        frame = place_image_direct(frame, piece['img'], piece['x'], piece['y'], size=(piece['w'], piece['h']))
+
+        color = (0, 255, 0) if piece['locked'] else (0, 0, 255)
+        cv2.rectangle(frame, (piece['x'], piece['y']), (piece['x'] + piece['w'], piece['y'] + piece['h']), color, 2)
+
+        if not piece['locked']:
+            all_locked = False
+
+    if all_locked:
+        cv2.putText(frame, "PUZZLE SELESAI!", (w // 2 - 140, h - 50), cv2.FONT_HERSHEY_COMPLEX, 0.5, (255, 255, 255), 1)
+
+    cv2.putText(frame, "Cubit (Jempol + Telunjuk) untuk Drag Kepingan", (10, 30), cv2.FONT_HERSHEY_COMPLEX, 0.5, (255, 255, 255), 1)
+
+    return frame
+
 def run_camera(mode):
     cap = cv2.VideoCapture(0)
 
@@ -214,6 +341,8 @@ def run_camera(mode):
                 frame = mode_count_finger(frame, detection_result)
             elif mode == '4':
                 frame = mode_air_canvas(frame, detection_result)
+            elif mode == '5':
+                frame = mode_puzzle(frame, detection_result)
 
             cv2.imshow("Finger Tracker", frame)
 
@@ -224,6 +353,8 @@ def run_camera(mode):
     cv2.destroyAllWindows()
 
 def main_menu():
+    global puzzle_initialized
+
     try:
         while True:
             os.system('cls' if os.name == 'nt' else 'clear')
@@ -232,10 +363,11 @@ def main_menu():
 
             menu_text = (
                 "[cyan]Pilih fitur yang ingin dijalankan:[/cyan] \n"
-                "[cyan] [1] Basic Finger Tracking (Landmark jari saja)[/cyan] \n"
-                "[cyan] [2] Gesture Detector (Tampilkan Gambar/Stiker)[/cyan] \n"
-                "[cyan] [3] Finger Count (Menghitung jari)[/cyan] \n"
-                "[cyan] [4] Mengambar (Mengambar Dengan Jari)[/cyan] \n"
+                "[cyan] [1] Basic Finger Tracking[/cyan] \n"
+                "[cyan] [2] Gesture Detector[/cyan] \n"
+                "[cyan] [3] Finger Count[/cyan] \n"
+                "[cyan] [4] Mengambar Dengan Jari[/cyan] \n"
+                "[cyan] [5] Puzzle Drag & Drop[/cyan] \n"
                 "[cyan] [0] Keluar Dari Program[/cyan] \n"
             )
 
@@ -251,6 +383,9 @@ def main_menu():
                 run_camera(mode='3')
             elif pilihan == '4':
                 run_camera(mode='4')
+            elif pilihan == '5':
+                puzzle_initialized = False
+                run_camera(mode='5')
             elif pilihan == '0':
                 os.system('cls' if os.name == 'nt' else 'clear')
                 console.print('\n[bold green]Terimakasih telah mengunakan program ini! Sampai Jumpa 🖐[/bold green]')
