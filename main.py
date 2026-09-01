@@ -58,6 +58,12 @@ def place_image_direct(backround, overlay, x, y, size=(100, 100)):
 
     return backround
 
+def random_kecuali(min_val, max_val, kecuali):
+    while True:
+        num = random.randint(min_val, max_val)
+        if num != kecuali:
+            return num
+
 def check_open_finger(landmarks, hand_label = None):
     status = []
 
@@ -311,6 +317,111 @@ def mode_puzzle(frame, detection_result):
 
     return frame
 
+quiz_initialized = False
+quiz_items = []
+soal = None
+selected_item = None
+
+def init_quiz(frame_w, frame_h):
+    global quiz_items, quiz_initialized, soal
+
+    soal = None
+    quiz_items = []
+
+    numA = random.randint(1, 10)
+    numB = random.randint(1, 10)
+    jawaban = numA + numB
+
+    soal = {"text":f"{numA} + {numB} =", "target_x": frame_w // 2 - 50, "target_y": 150, "correct_val": jawaban}
+
+    options = [
+        {"val": jawaban, "x": 100, "y": 350},
+        {"val": random_kecuali(1, 20, jawaban), "x": 270, "y": 350},
+        {"val": random_kecuali(1, 20, jawaban), "x": 440, "y": 350},
+    ]
+
+    for opt in options:
+        img_box = np.zeros((80, 80, 3), dtype=np.uint8)
+        img_box[:] = (200, 100, 50)
+        cv2.putText(img_box, str(opt["val"]), (20, 50), cv2.FONT_HERSHEY_COMPLEX, 1.2, (255, 255, 255), 2)
+
+        quiz_items.append({
+            'img': img_box,
+            'val': opt['val'],
+            'x': opt['x'],
+            'y': opt['y'],
+            'start_x': opt['x'],
+            'start_y': opt['y'],
+            'target_x': soal['target_x'],
+            'target_y': soal['target_y'],
+            'is_correct': opt['val'] == soal['correct_val'],
+            'w': 80,
+            'h': 80,
+            'locked': False
+        })
+
+    quiz_initialized = True
+
+def mode_math_quiz(frame, detection_result):
+    global quiz_items, quiz_initialized, selected_item, soal
+
+    h, w, _ = frame.shape
+    if not quiz_initialized:
+        init_quiz(w, h)
+
+    frame = mode_besic_image(frame, detection_result)
+
+    (text_w, text_h), baseline = cv2.getTextSize(soal['text'], cv2.FONT_HERSHEY_COMPLEX, 1, 2)
+    cv2.putText(frame, soal['text'], (int((w - text_w) / 2), 100), cv2.FONT_HERSHEY_COMPLEX, 1, (255, 255, 255), 2)
+
+    target_x, target_y = w // 2 - 50, 150
+    cv2.rectangle(frame, (target_x, target_y), (target_x + 80, target_y + 80), (255, 255, 0), 2)
+
+    cursor_x, cursor_y = 0, 0
+    is_pinching = False
+
+    if detection_result.hand_landmarks:
+        for hand_landmarks in detection_result.hand_landmarks:
+            thumb = (int(hand_landmarks[4].x * w), int(hand_landmarks[4].y * h))
+            index = (int(hand_landmarks[8].x * w), int(hand_landmarks[8].y * h))
+            cursor_x, cursor_y = (thumb[0] + index[0]) // 2, (thumb[1] + index[1]) // 2
+
+            if math.hypot(index[0] - thumb[0], index[1] - thumb[1]) < 35:
+                is_pinching = True
+                cv2.circle(frame, (cursor_x, cursor_y), 8, (0, 255, 0), cv2.FILLED)
+
+    if is_pinching:
+        if selected_item is None:
+            for item in quiz_items:
+                if not item['locked']:
+                    if (item['x'] < cursor_x < item['x'] + item['w']) and (item['y'] < cursor_y < item['y'] + item['h']):
+                        selected_item = item
+                        break
+        else:
+            selected_item['x'] = cursor_x - (selected_item['w'] // 2)
+            selected_item['y'] = cursor_y - (selected_item['h'] // 2)
+    else:
+        if selected_item is not None:
+            dist = math.hypot(selected_item['x'] - selected_item['target_x'], selected_item['y'] - selected_item['target_y'])
+
+            if dist < 50:
+                if selected_item['is_correct']:
+                    selected_item['x'] = selected_item['target_x']
+                    selected_item['y'] = selected_item['target_y']
+                    selected_item['locked'] = True
+                else:
+                    selected_item['x'] = selected_item['start_x']
+                    selected_item['y'] = selected_item['start_y']
+
+            selected_item = None
+
+    for item in quiz_items:
+        frame = place_image_direct(frame, item['img'], item['x'], item['y'], size=(item['w'], item['h']))
+        color = (0, 255, 0) if item['locked'] else (255, 0, 0)
+        cv2.rectangle(frame, (item['x'], item['y']), (item['x'] + item['w'], item['y'] + item['h']), color, 2)
+
+    return frame
+
 def run_camera(mode):
     cap = cv2.VideoCapture(0)
 
@@ -343,6 +454,8 @@ def run_camera(mode):
                 frame = mode_air_canvas(frame, detection_result)
             elif mode == '5':
                 frame = mode_puzzle(frame, detection_result)
+            elif mode == '6':
+                frame = mode_math_quiz(frame, detection_result)
 
             cv2.imshow("Finger Tracker", frame)
 
@@ -353,7 +466,7 @@ def run_camera(mode):
     cv2.destroyAllWindows()
 
 def main_menu():
-    global puzzle_initialized
+    global puzzle_initialized, quiz_initialized
 
     try:
         while True:
@@ -368,6 +481,7 @@ def main_menu():
                 "[cyan] [3] Finger Count[/cyan] \n"
                 "[cyan] [4] Mengambar Dengan Jari[/cyan] \n"
                 "[cyan] [5] Puzzle Drag & Drop[/cyan] \n"
+                "[cyan] [6] Math Quizz Drag & Drop[/cyan] \n"
                 "[cyan] [0] Keluar Dari Program[/cyan] \n"
             )
 
@@ -386,6 +500,9 @@ def main_menu():
             elif pilihan == '5':
                 puzzle_initialized = False
                 run_camera(mode='5')
+            elif pilihan == '6':
+                quiz_initialized = False
+                run_camera(mode='6')
             elif pilihan == '0':
                 os.system('cls' if os.name == 'nt' else 'clear')
                 console.print('\n[bold green]Terimakasih telah mengunakan program ini! Sampai Jumpa 🖐[/bold green]')
