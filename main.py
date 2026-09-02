@@ -58,11 +58,38 @@ def place_image_direct(backround, overlay, x, y, size=(100, 100)):
 
     return backround
 
-def random_kecuali(min_val, max_val, kecuali):
-    while True:
-        num = random.randint(min_val, max_val)
-        if num != kecuali:
-            return num
+confetti_particles = []
+celebrate_start_time = 0
+celebrate_duration = 2.5
+
+def create_confetti(frame_w, frame_h, count=80):
+    particles = []
+    color = [
+        (255, 0, 0), (0, 255, 0), (0, 0, 255), 
+        (0, 255, 255), (255, 255, 0), (255, 0, 255)
+    ]
+    for _ in range(count):
+        particles.append({
+            'x': random.randint(0, frame_w),
+            'y': random.randint(-frame_w, 0),
+            'size': random.randint(5, 10),
+            'color': random.choice(color),
+            'speed_y': random.randint(4, 10),
+            'speed_x': random.randint(-2, 2)
+        })
+    return particles
+
+def draw_confetti(frame, particles):
+    h, w, _ = frame.shape
+    for p in particles:
+        p['y'] += p['speed_y']
+        p['x'] += p['speed_x']
+
+        if p['y'] > h:
+            p['y'] = random.randint(-50, -10)
+            p['x'] = random.randint(0, w)
+
+        cv2.circle(frame, (p['x'], p['y']), p['size'], p['color'], cv2.FILLED)
 
 def check_open_finger(landmarks, hand_label = None):
     status = []
@@ -197,6 +224,7 @@ def mode_air_canvas(frame, detection_result):
 
     return frame
 
+puzzle_state = "Unsolved"
 puzzle_piece = []
 puzzle_initialized = False
 selected_piece = None
@@ -248,7 +276,7 @@ def init_puzzle(image_path, frame_w, frame_h):
     puzzle_initialized = True
 
 def mode_puzzle(frame, detection_result):
-    global puzzle_piece, puzzle_initialized, selected_piece
+    global puzzle_piece, puzzle_initialized, selected_piece, celebrate_duration, celebrate_start_time, confetti_particles, puzzle_state
 
     h, w, _ = frame.shape
 
@@ -257,66 +285,80 @@ def mode_puzzle(frame, detection_result):
 
     frame = mode_besic_image(frame, detection_result)
 
-    start_target_x = (w // 2) - 150
-    start_target_y = (h // 2) - 150
-    cv2.rectangle(frame, (start_target_x, start_target_y), (start_target_x + 300, start_target_y + 300), (255, 255, 255), 2)
+    if puzzle_state == "Unsolved":
+        start_target_x = (w // 2) - 150
+        start_target_y = (h // 2) - 150
+        cv2.rectangle(frame, (start_target_x, start_target_y), (start_target_x + 300, start_target_y + 300), (255, 255, 255), 2)
 
-    cursor_x, cursor_y = 0, 0
-    is_pinching = False
+        cursor_x, cursor_y = 0, 0
+        is_pinching = False
 
-    if detection_result.hand_landmarks:
-        for hand_landmarks in detection_result.hand_landmarks:
-            thumb_x, thumb_y = int(hand_landmarks[4].x * w), int(hand_landmarks[4].y * h)
-            index_x, index_y = int(hand_landmarks[8].x * w), int(hand_landmarks[8].y * h)
+        if detection_result.hand_landmarks:
+            for hand_landmarks in detection_result.hand_landmarks:
+                thumb_x, thumb_y = int(hand_landmarks[4].x * w), int(hand_landmarks[4].y * h)
+                index_x, index_y = int(hand_landmarks[8].x * w), int(hand_landmarks[8].y * h)
 
-            cursor_x, cursor_y = (thumb_x + index_x) // 2, (thumb_y + index_y) // 2
+                cursor_x, cursor_y = (thumb_x + index_x) // 2, (thumb_y + index_y) // 2
 
-            distance = math.hypot(index_x - thumb_x, index_y - thumb_y)
+                distance = math.hypot(index_x - thumb_x, index_y - thumb_y)
 
-            if distance < 35:
-                is_pinching = True
-                cv2.circle(frame, (cursor_x, cursor_y), 10, (0, 255, 0), cv2.FILLED)
+                if distance < 35:
+                    is_pinching = True
+                    cv2.circle(frame, (cursor_x, cursor_y), 10, (0, 255, 0), cv2.FILLED)
+                else:
+                    cv2.circle(frame, (cursor_x, cursor_y), 10, (0, 255, 0), cv2.FILLED)
+
+        if is_pinching:
+            if selected_piece is None:
+                for piece in puzzle_piece:
+                    if not piece['locked']:
+                        if (piece['x'] < cursor_x < piece['x'] + piece['w']) and (piece['y'] < cursor_y < piece['y'] + piece['h']):
+                            selected_piece = piece
+                            break
             else:
-                cv2.circle(frame, (cursor_x, cursor_y), 10, (0, 255, 0), cv2.FILLED)
-
-    if is_pinching:
-        if selected_piece is None:
-            for piece in puzzle_piece:
-                if not piece['locked']:
-                    if (piece['x'] < cursor_x < piece['x'] + piece['w']) and (piece['y'] < cursor_y < piece['y'] + piece['h']):
-                        selected_piece = piece
-                        break
+                selected_piece['x'] = cursor_x - (selected_piece['w'] // 2)
+                selected_piece['y'] = cursor_y - (selected_piece['h'] // 2)
         else:
-            selected_piece['x'] = cursor_x - (selected_piece['w'] // 2)
-            selected_piece['y'] = cursor_y - (selected_piece['h'] // 2)
-    else:
-        if selected_piece is not None:
-            dist_to_target = math.hypot(selected_piece['x'] - selected_piece['target_x'], selected_piece['y'] - selected_piece['target_y'])
+            if selected_piece is not None:
+                dist_to_target = math.hypot(selected_piece['x'] - selected_piece['target_x'], selected_piece['y'] - selected_piece['target_y'])
 
-            if dist_to_target < 40:
-                selected_piece['x'] = selected_piece['target_x']
-                selected_piece['y'] = selected_piece['target_y']
-                selected_piece['locked'] = True
+                if dist_to_target < 40:
+                    selected_piece['x'] = selected_piece['target_x']
+                    selected_piece['y'] = selected_piece['target_y']
+                    selected_piece['locked'] = True
 
-            selected_piece = None
+                selected_piece = None
 
-    all_locked = True
-    for piece in puzzle_piece:
-        frame = place_image_direct(frame, piece['img'], piece['x'], piece['y'], size=(piece['w'], piece['h']))
+        all_locked = True
+        for piece in puzzle_piece:
+            frame = place_image_direct(frame, piece['img'], piece['x'], piece['y'], size=(piece['w'], piece['h']))
 
-        color = (0, 255, 0) if piece['locked'] else (0, 0, 255)
-        cv2.rectangle(frame, (piece['x'], piece['y']), (piece['x'] + piece['w'], piece['y'] + piece['h']), color, 2)
+            color = (0, 255, 0) if piece['locked'] else (0, 0, 255)
+            cv2.rectangle(frame, (piece['x'], piece['y']), (piece['x'] + piece['w'], piece['y'] + piece['h']), color, 2)
 
-        if not piece['locked']:
-            all_locked = False
+            if not piece['locked']:
+                all_locked = False
 
-    if all_locked:
-        cv2.putText(frame, "PUZZLE SELESAI!", (w // 2 - 140, h - 50), cv2.FONT_HERSHEY_COMPLEX, 0.5, (255, 255, 255), 1)
+        if all_locked:
+            puzzle_state = "Solved"
+            celebrate_start_time = time.time()
+            confetti_particles = create_confetti(w, h, 100)
+            cv2.putText(frame, "PUZZLE SELESAI!", (w // 2 - 140, h - 50), cv2.FONT_HERSHEY_COMPLEX, 0.5, (255, 255, 255), 1)
 
-    cv2.putText(frame, "Cubit (Jempol + Telunjuk) untuk Drag Kepingan", (10, 30), cv2.FONT_HERSHEY_COMPLEX, 0.5, (255, 255, 255), 1)
+        cv2.putText(frame, "Cubit (Jempol + Telunjuk) untuk Drag Kepingan", (10, 30), cv2.FONT_HERSHEY_COMPLEX, 0.5, (255, 255, 255), 1)
+    elif puzzle_state == "Solved":
+        draw_confetti(frame, confetti_particles)
+
+        cv2.putText(frame, "Puzzle Terselesaikan!", (w // 2 - 160, h //2), cv2.FONT_HERSHEY_COMPLEX, 1.2, (0, 255, 0), 3)
+
+        elapsed = time.time() - celebrate_start_time
+        if elapsed >= celebrate_duration:
+            init_puzzle("img/puzzle.png", w, h)
+            puzzle_state = "Unsolved"
 
     return frame
 
+quiz_state = "Playing"
 quiz_initialized = False
 quiz_items = []
 soal = None
@@ -335,26 +377,34 @@ def init_quiz(frame_w, frame_h):
     soal = {"text":f"{numA} + {numB} =", "target_x": frame_w // 2 - 50, "target_y": 150, "correct_val": jawaban}
 
     options = [
-        {"val": jawaban, "x": 100, "y": 350},
-        {"val": random_kecuali(1, 20, jawaban), "x": 270, "y": 350},
-        {"val": random_kecuali(1, 20, jawaban), "x": 440, "y": 350},
+        jawaban,
+        jawaban + random.choice([-3, -2, -1, 1, 2, 3]),
+        jawaban + random.choice([-5, -4, 4, 5]),
     ]
 
-    for opt in options:
+    position_x = [120, 280, 440]
+
+    random.shuffle(position_x)
+
+    for i, opt in enumerate(options):
         img_box = np.zeros((80, 80, 3), dtype=np.uint8)
         img_box[:] = (200, 100, 50)
-        cv2.putText(img_box, str(opt["val"]), (20, 50), cv2.FONT_HERSHEY_COMPLEX, 1.2, (255, 255, 255), 2)
+
+        text_size = cv2.getTextSize(str(opt), cv2.FONT_HERSHEY_COMPLEX, 1, 2)[0]
+        text_x = (80 - text_size[0]) // 2
+        text_Y = (80 + text_size[1]) // 2
+        cv2.putText(img_box, str(opt), (text_x, text_Y), cv2.FONT_HERSHEY_COMPLEX, 1.2, (255, 255, 255), 2)
 
         quiz_items.append({
             'img': img_box,
-            'val': opt['val'],
-            'x': opt['x'],
-            'y': opt['y'],
-            'start_x': opt['x'],
-            'start_y': opt['y'],
+            'val': opt,
+            'x': position_x[i],
+            'y': 360,
+            'start_x': position_x[i],
+            'start_y': 360,
             'target_x': soal['target_x'],
             'target_y': soal['target_y'],
-            'is_correct': opt['val'] == soal['correct_val'],
+            'is_correct': opt == soal['correct_val'],
             'w': 80,
             'h': 80,
             'locked': False
@@ -363,7 +413,7 @@ def init_quiz(frame_w, frame_h):
     quiz_initialized = True
 
 def mode_math_quiz(frame, detection_result):
-    global quiz_items, quiz_initialized, selected_item, soal
+    global quiz_items, quiz_initialized, selected_item, soal, confetti_particles, quiz_state, celebrate_start_time, celebrate_duration
 
     h, w, _ = frame.shape
     if not quiz_initialized:
@@ -371,54 +421,68 @@ def mode_math_quiz(frame, detection_result):
 
     frame = mode_besic_image(frame, detection_result)
 
-    (text_w, text_h), baseline = cv2.getTextSize(soal['text'], cv2.FONT_HERSHEY_COMPLEX, 1, 2)
-    cv2.putText(frame, soal['text'], (int((w - text_w) / 2), 100), cv2.FONT_HERSHEY_COMPLEX, 1, (255, 255, 255), 2)
+    if quiz_state == "Playing":
+        (text_w, text_h), baseline = cv2.getTextSize(soal['text'], cv2.FONT_HERSHEY_COMPLEX, 1, 2)
+        cv2.putText(frame, soal['text'], (int((w - text_w) / 2), 100), cv2.FONT_HERSHEY_COMPLEX, 1, (255, 255, 255), 2)
 
-    target_x, target_y = w // 2 - 50, 150
-    cv2.rectangle(frame, (target_x, target_y), (target_x + 80, target_y + 80), (255, 255, 0), 2)
+        target_x, target_y = w // 2 - 50, 150
+        cv2.rectangle(frame, (target_x, target_y), (target_x + 80, target_y + 80), (255, 255, 0), 2)
 
-    cursor_x, cursor_y = 0, 0
-    is_pinching = False
+        cursor_x, cursor_y = 0, 0
+        is_pinching = False
 
-    if detection_result.hand_landmarks:
-        for hand_landmarks in detection_result.hand_landmarks:
-            thumb = (int(hand_landmarks[4].x * w), int(hand_landmarks[4].y * h))
-            index = (int(hand_landmarks[8].x * w), int(hand_landmarks[8].y * h))
-            cursor_x, cursor_y = (thumb[0] + index[0]) // 2, (thumb[1] + index[1]) // 2
+        if detection_result.hand_landmarks:
+            for hand_landmarks in detection_result.hand_landmarks:
+                thumb = (int(hand_landmarks[4].x * w), int(hand_landmarks[4].y * h))
+                index = (int(hand_landmarks[8].x * w), int(hand_landmarks[8].y * h))
+                cursor_x, cursor_y = (thumb[0] + index[0]) // 2, (thumb[1] + index[1]) // 2
 
-            if math.hypot(index[0] - thumb[0], index[1] - thumb[1]) < 35:
-                is_pinching = True
-                cv2.circle(frame, (cursor_x, cursor_y), 8, (0, 255, 0), cv2.FILLED)
+                if math.hypot(index[0] - thumb[0], index[1] - thumb[1]) < 35:
+                    is_pinching = True
+                    cv2.circle(frame, (cursor_x, cursor_y), 8, (0, 255, 0), cv2.FILLED)
 
-    if is_pinching:
-        if selected_item is None:
-            for item in quiz_items:
-                if not item['locked']:
-                    if (item['x'] < cursor_x < item['x'] + item['w']) and (item['y'] < cursor_y < item['y'] + item['h']):
-                        selected_item = item
-                        break
+        if is_pinching:
+            if selected_item is None:
+                for item in quiz_items:
+                    if not item['locked']:
+                        if (item['x'] < cursor_x < item['x'] + item['w']) and (item['y'] < cursor_y < item['y'] + item['h']):
+                            selected_item = item
+                            break
+            else:
+                selected_item['x'] = cursor_x - (selected_item['w'] // 2)
+                selected_item['y'] = cursor_y - (selected_item['h'] // 2)
         else:
-            selected_item['x'] = cursor_x - (selected_item['w'] // 2)
-            selected_item['y'] = cursor_y - (selected_item['h'] // 2)
-    else:
-        if selected_item is not None:
-            dist = math.hypot(selected_item['x'] - selected_item['target_x'], selected_item['y'] - selected_item['target_y'])
+            if selected_item is not None:
+                dist = math.hypot(selected_item['x'] - selected_item['target_x'], selected_item['y'] - selected_item['target_y'])
 
-            if dist < 50:
-                if selected_item['is_correct']:
-                    selected_item['x'] = selected_item['target_x']
-                    selected_item['y'] = selected_item['target_y']
-                    selected_item['locked'] = True
-                else:
-                    selected_item['x'] = selected_item['start_x']
-                    selected_item['y'] = selected_item['start_y']
+                if dist < 50:
+                    if selected_item['is_correct']:
+                        selected_item['x'] = selected_item['target_x']
+                        selected_item['y'] = selected_item['target_y']
+                        selected_item['locked'] = True
 
-            selected_item = None
+                        quiz_state = "Celebrate"
+                        celebrate_start_time = time.time()
+                        confetti_particles = create_confetti(w, h, count=100)
+                    else:
+                        selected_item['x'] = selected_item['start_x']
+                        selected_item['y'] = selected_item['start_y']
 
-    for item in quiz_items:
-        frame = place_image_direct(frame, item['img'], item['x'], item['y'], size=(item['w'], item['h']))
-        color = (0, 255, 0) if item['locked'] else (255, 0, 0)
-        cv2.rectangle(frame, (item['x'], item['y']), (item['x'] + item['w'], item['y'] + item['h']), color, 2)
+                selected_item = None
+
+        for item in quiz_items:
+            frame = place_image_direct(frame, item['img'], item['x'], item['y'], size=(item['w'], item['h']))
+            color = (0, 255, 0) if item['locked'] else (255, 0, 0)
+            cv2.rectangle(frame, (item['x'], item['y']), (item['x'] + item['w'], item['y'] + item['h']), color, 2)
+    elif quiz_state == 'Celebrate':
+        draw_confetti(frame, confetti_particles)
+
+        cv2.putText(frame, "JAWABAN BENAR!", (w // 2 - 160, h //2), cv2.FONT_HERSHEY_COMPLEX, 1.2, (0, 255, 0), 3)
+
+        elapsed = time.time() - celebrate_start_time
+        if elapsed >= celebrate_duration:
+            init_quiz(w, h)
+            quiz_state = "Playing"
 
     return frame
 
