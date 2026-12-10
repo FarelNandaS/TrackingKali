@@ -14,8 +14,8 @@ Aplikasi *Computer Vision* sederhana berbasis Python untuk mendeteksi dan melaca
 
 1. **Clone Repositori**
     ```bash
-    git clone https://github.com/FarelNandaS/FingerTracking.git
-    cd FingerTracking
+    git clone https://github.com/FarelNandaS/TrackingKali.git
+    cd TrackingKali
 
 2. **Buat & Aktifkan Virtual Environment**
     ```bash
